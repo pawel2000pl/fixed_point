@@ -18,7 +18,7 @@ The library works with C++:
 * std-c++23
 * std-c++20
 * std-c++17
-* std-c++11 if you are not going to use constexpr functionalities (they works but not everywhere)
+* std-c++11 if you are not going to use constexpr functionalities (they work but not everywhere)
 
 ### Fixedpoint
 
