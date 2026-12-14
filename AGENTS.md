@@ -12,7 +12,7 @@ everything said there is also a requirement for the code you write here.
 * `src/lib/polyapprox.h` - piecewise cubic Hermite approximation of any function.
 * `src/test_*.cpp` - test programs (exit code != 0 means failure). `test_2.cpp` writes plot data to `plots/`.
 * `src/test_polygon.cpp` - the author's scratch file (git-ignored). Do not rely on it, do not "fix" it.
-* `builder.py` - build and test script (g++ only).
+* `CMakeLists.txt` + `build.sh` - build and test (CMake + CTest; build output in `build/`).
 * `ArduinoFixedPointTest/` - speed benchmark for the real target (ESP32-C3). `lib` is a symlink to `../src/lib`
   (`make_link.sh`), the sketch includes `lib/taylormath.cpp` directly.
 * `Readme.md` - user documentation including the ESP32-C3 speed table.
@@ -26,30 +26,33 @@ Keep this cost model in mind when choosing algorithms. The PC build is for testi
 
 ## Build and test
 
-Run from the repository root (tests write to `plots/` relative to the working directory):
+`build.sh` can be run from any directory; CTest runs the tests with the repository root as the working
+directory, so `test_2` writes plot data to `plots/` exactly as before:
 
 ~~~
-python3 builder.py test            # incremental build + run all tests
-python3 builder.py build test      # full rebuild + tests
-python3 builder.py release test    # -O3 -Ofast build
+./build.sh test                    # incremental Debug build (-g -O1) + run all tests
+./build.sh rebuild test            # full rebuild + tests
+./build.sh release test            # -O3 -Ofast build
+./build.sh plots                   # test_2 + plots/plot.py -> plots/*.txt, plots/plot_*.png
+./build.sh --std 17 --cxx clang++ test
 ~~~
 
-`CPP_STANDARD` in `builder.py` is changed by the author on purpose to test different standards -
-do not "fix" its value. The library must work with **C++11, 14, 17, 20 and 23** and with **GCC and clang**.
-`builder.py` covers only one standard and only g++, so before finishing a change also run the matrix:
+Plain CMake works too: `cmake -B build/debug && cmake --build build/debug && (cd build/debug && ctest)`,
+`cmake --build build/debug --target plots`. Programs end up in `build/<config>/bin/`.
+
+`FIXEDPOINT_CXX_STANDARD` (default 23, `--std` in `build.sh`) is changed by the author on purpose to test
+different standards - do not "fix" its default. The library must work with **C++11, 14, 17, 20 and 23**
+and with **GCC and clang**. Before finishing a change also run the matrix
+(g++ and clang++ x all standards, `-Werror`, `test_<number>` only - `test_polygon` is skipped):
 
 ~~~
-mkdir -p plots
-for cc in g++ clang++; do for s in 11 14 17 20 23; do for t in 0 1 2 3 4 5; do
-  $cc -std=c++$s -O1 -Wall -Wextra src/test_$t.cpp src/lib/taylormath.cpp -o /tmp/t_$t || echo "COMPILE FAIL $cc c++$s test_$t"
-  /tmp/t_$t > /dev/null || echo "FAIL $cc c++$s test_$t"
-done; done; done
+./build.sh matrix
 ~~~
 
-And the sanitizers (must report nothing):
+And the sanitizers (`-fsanitize=undefined,address`, C++20, must report nothing):
 
 ~~~
-g++ -std=c++20 -O1 -fsanitize=undefined,address src/test_N.cpp src/lib/taylormath.cpp -o /tmp/s && /tmp/s
+./build.sh sanitize
 ~~~
 
 Requirements: no compilation warnings with `-Wall -Wextra`, all tests pass, sanitizers are clean.
@@ -157,5 +160,5 @@ worse for `fixed32_s`, `fixed32_a`, `fixed64`, and that `constexpr` evaluation s
 * 4 spaces, no tabs in library code. Comments and identifiers in English.
 * Keep the existing naming (`fixedpoint`, `fixed32_a`, `PolyApprox`, `taylor::`).
 * New files in `src/lib/` get the MIT license header like the existing ones.
-* Do not commit `bin/`, `plots/*.txt`, `logs.txt` (git-ignored).
+* Do not commit `build/`, `plots/*.txt`, `logs.txt` (git-ignored).
 * When behaviour changes, update `Readme.md` and `src/lib/AGENTS.md`, and add or extend a test.

@@ -155,6 +155,50 @@ The constructor / `fit` method / `create` static function takes the following pa
 The constructor, `fit` method and `create` static function are templates. 
 The only parameter is a type which will be used for calculating parameters for the approximation.
 
+## Building and running tests
+
+The tests and plots are built with CMake. Requirements:
+* CMake 3.16 or newer and `g++` or `clang++` (Ninja is used automatically if installed),
+* Python 3 with `numpy` and `matplotlib` - only for generating plots.
+
+The easiest way is the `build.sh` script (it can be run from any directory):
+
+~~~
+chmod +x build.sh                  # only once
+./build.sh test                    # incremental Debug build (-g -O1) + run all tests
+./build.sh rebuild test            # full rebuild + tests
+./build.sh release test            # Release build (-O3 -Ofast) + tests
+./build.sh plots                   # regenerate plot data and images in plots/
+./build.sh --std 17 --cxx clang++ test   # another C++ standard / compiler
+./build.sh sanitize                # tests with -fsanitize=undefined,address
+./build.sh matrix                  # g++ and clang++ x C++11/14/17/20/23 with -Werror
+./build.sh clean                   # remove the build/ directory
+./build.sh -h                      # all commands and options
+~~~
+
+Commands can be combined (e.g. `./build.sh rebuild release test`), `-v` shows the output of all tests.
+Compiled programs are placed in `build/<configuration>/bin/` (e.g. `build/debug/bin/test_0`).
+
+The same with plain CMake:
+
+~~~
+cmake -B build/debug -DCMAKE_BUILD_TYPE=Debug -DFIXEDPOINT_CXX_STANDARD=23
+cmake --build build/debug
+cd build/debug && ctest --output-on-failure
+cmake --build build/debug --target plots
+~~~
+
+Available CMake options: `FIXEDPOINT_CXX_STANDARD` (11, 14, 17, 20, 23; default 23),
+`FIXEDPOINT_SANITIZE` (default `OFF`), `FIXEDPOINT_WERROR` (default `OFF`).
+
+Every `.cpp` file in `src/` with a `main()` function becomes a program, and those with `test` in the name
+are registered as tests (non-zero exit code means failure). New test files are picked up automatically.
+Tests are run from the repository root, so `test_2` writes its data to `plots/*.txt`;
+the `plots` target additionally runs `plots/plot.py`, which saves the images shown below (`plots/plot_*.png`).
+
+The speed benchmark for ESP32-C3 is an Arduino sketch in `ArduinoFixedPointTest/`
+(run `make_link.sh` there once to link `src/lib` as `lib`).
+
 ## Test results
 
 ### Speed comparision (microseconds per 100000 operations on ESP32C3@160MHz)

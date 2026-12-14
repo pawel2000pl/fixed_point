@@ -4,3 +4,4 @@ ArduinoFixedPointTest/lib
 plots/*.txt
 logs.txt
 .directory
+build/
