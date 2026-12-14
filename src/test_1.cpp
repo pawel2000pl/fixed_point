@@ -77,6 +77,7 @@ void test() {
 
 int main() {
 
+    test<fixed32_s>();
     test<fixed32_a>();
     test<fixed64>();
 

@@ -41,20 +41,23 @@
 #define __glibc_likely
 #endif
 
-#if __cplusplus >= 201402
-#define constexpr14 constexpr
+// std::round / std::sqrt / std::log2 in constant expressions is a GCC extension.
+// Clang also defines __GNUC__, so it has to be excluded explicitly.
+#if __cplusplus >= 201402 && defined(__GNUC__) && !defined(__clang__)
+#define TAYLOR_CMATH_CONSTEXPR constexpr
 #else
-#define constexpr14
+#define TAYLOR_CMATH_CONSTEXPR
 #endif
 
 namespace taylor {
 
     extern std::size_t gamma_tab_size;
     extern std::uint64_t gamma_tab[];
-    extern std::size_t asin_divisors_tab_size;
-    extern std::uint64_t asin_divisors_tab[];
-    extern std::size_t pochhammer_counters_size;
-    extern std::uint64_t pochhammer_counters[];
+
+    // upper limit of series terms in asin (the loop ends earlier when the result stops changing)
+    constexpr unsigned asin_max_terms = 20;
+    // upper limit of series terms in ln (atanh series)
+    constexpr unsigned atanh_max_terms = 64;
 
     extern bool constants_initilized;
     extern std::size_t loop_counter;
@@ -112,6 +115,28 @@ namespace taylor {
     }
 
 
+    // x / 2^n rounded to the nearest value for exact types (fixed point),
+    // floating point types are divided exactly anyway
+    template<typename T>
+    constexpr typename std::enable_if<std::numeric_limits<T>::is_exact, T>::type div_by_pow2_round(T x, unsigned n) {
+        return (n == 0) ? x : div_by_pow2<T>(x + mul_by_pow2<T>(std::numeric_limits<T>::epsilon(), n - 1), n);
+    }
+
+    template<typename T>
+    constexpr typename std::enable_if<!std::numeric_limits<T>::is_exact, T>::type div_by_pow2_round(T x, unsigned n) {
+        return div_by_pow2<T>(x, n);
+    }
+
+
+    // The largest k (at most 30) for which 2^k <= max()/2.
+    // Used to scale up small dividends: in types with a narrow TC (e.g. fixed32_s)
+    // a quotient keeps only a few fraction bits, so (a * 2^k / b) / 2^k is much more accurate than a / b.
+    template<typename T>
+    constexpr unsigned max_pow2_exponent(T p = 1, unsigned k = 0) {
+        return (k < 30 && p < div_by_pow2<T>(std::numeric_limits<T>::max(), 2)) ? max_pow2_exponent<T>(mul_by_pow2<T>(p, 1), k + 1) : k;
+    }
+
+
     template<typename T, bool sine>
     T base_trig_pos(T x) {
         T result = 0;
@@ -157,37 +182,66 @@ namespace taylor {
     }
 
 
+    // Newton's method started above the root, so it decreases monotonically
+    // and the divisor x is never smaller than sqrt(s).
     template<typename T>
-    T sqrt(T s) {
-        if (s == 0 || s == 1) return T(s);
-        constexpr14 static const unsigned max_iter = std::round(std::sqrt(
+    T sqrt_newton_from_above(T s, T x) {
+        TAYLOR_CMATH_CONSTEXPR static const unsigned max_iter = std::round(std::sqrt(
             (std::log2((double)std::numeric_limits<T>::max()) - std::log2((double)std::numeric_limits<T>::min())) / 2
-        ));
-        constexpr static const T third = (T)1 / 3;
-        bool ps = s > 1;
-        T x = (s < third) ? mul_by_pow2<T>(s, 1) : (div_by_pow2<T>(s - 1, 1) + T(1));
+        )) + 1;
         for (unsigned i=0;i<max_iter;i++) {
             TAYLOR_INCREMENT_LOOP_COUNTER;
             T nx = div_by_pow2<T>(x + s / x, 1);
-            if (__glibc_unlikely(ps != (nx < s))) break;
+            if (__glibc_unlikely(nx >= x)) break;
             x = nx;
-        };
+        }
         return x;
     }
 
 
     template<typename T>
-    T base_asin1(T x) {
-        T result = 0;
-        T poly = x;
-        T x2 = x*x;
-        for (unsigned i=0;i<asin_divisors_tab_size;i++) {
+    T sqrt(T s) {
+        if (s < 0) return std::numeric_limits<T>::quiet_NaN();
+        if (s == 0 || s == 1) return T(s);
+        if (s < 1) {
+            // sqrt(s) = sqrt(s * 4^k) / 2^k, where s * 4^k is in [1/4, 1)
+            // Newton then works on numbers >= 1/2 (no precision loss on small divisors).
+            constexpr static const T quarter = 0.25;
+            unsigned k = 0;
+            T r = s;
+            while (r < quarter) {
+                TAYLOR_INCREMENT_LOOP_COUNTER;
+                r = mul_by_pow2<T>(r, 2);
+                k++;
+            }
+            return div_by_pow2_round<T>(sqrt_newton_from_above<T>(r, 1), k);
+        }
+        // start from the power of 2: x >= sqrt(s) > x/2
+        T x = 1;
+        T q = s;
+        while (q > 1) {
             TAYLOR_INCREMENT_LOOP_COUNTER;
-            T part = div_by_pow2<T>(pochhammer_counters[i] * poly / asin_divisors_tab[i], i);
+            q = div_by_pow2<T>(q, 2);
+            x = mul_by_pow2<T>(x, 1);
+        }
+        return sqrt_newton_from_above<T>(s, x);
+    }
+
+
+    template<typename T>
+    T base_asin1(T x) {
+        // asin(x) = sum part_i, part_i = (2i-1)!! / (2i)!! * x^(2i+1) / (2i+1)
+        // part_(i+1) = part_i * x^2 * (2i+1)^2 / ((2i+2)(2i+3))
+        // Every part is computed from the previous one - no large integers, no overflow.
+        T result = 0;
+        T part = x;
+        T x2 = x*x;
+        for (unsigned i=0;i<asin_max_terms;i++) {
+            TAYLOR_INCREMENT_LOOP_COUNTER;
             T new_result = result + part;
             if (__glibc_unlikely(result == new_result)) break;
             result = new_result;
-            poly *= x2;
+            part = part * ((2*i+1) * (2*i+1)) * x2 / ((2*i+2) * (2*i+3));
         }
         return result;
     }
@@ -197,16 +251,17 @@ namespace taylor {
     T base_asin2(T x) {
         constexpr static const T pi2 = M_PI / 2;
         x = 1-x;
+        // asin(1-x) = pi/2 - sqrt(2x) * sum part_i, part_i = (2i-1)!! / (2i)!! / 2^i * x^i / (2i+1)
+        // part_(i+1) = part_i * x * (2i+1)^2 / (2(2i+2)(2i+3))
         T result = 0;
         T coeff = sqrt<T>(mul_by_pow2<T>(x, 1));
-        T poly = 1;
-        for (unsigned i=0;i<asin_divisors_tab_size;i++) {
+        T part = 1;
+        for (unsigned i=0;i<asin_max_terms;i++) {
             TAYLOR_INCREMENT_LOOP_COUNTER;
-            T part = div_by_pow2<T>(pochhammer_counters[i] * poly / asin_divisors_tab[i], i << 1);
             T new_result = result + part;
             if (__glibc_unlikely(result == new_result)) break;
             result = new_result;
-            poly *= x;
+            part = part * ((2*i+1) * (2*i+1)) * x / (2 * (2*i+2) * (2*i+3));
         }
         return pi2 - coeff * result;
     }
@@ -241,46 +296,42 @@ namespace taylor {
     }
 
 
-    template<typename T>
-    T ln_small(T x) {
-        x -= 1;
-        T poly = x;
-        T result = 0;
-        constexpr14 static const unsigned max_iter = std::round(
-            (std::log2((double)std::numeric_limits<T>::max()) - std::log2((double)std::numeric_limits<T>::min()))
-        );
-        for (unsigned i=1;i<max_iter;i++) {
-            TAYLOR_INCREMENT_LOOP_COUNTER;
-            T part = poly / i;
-            T new_result = (i & 1) ? (result + part) : (result - part);
-            if (__glibc_unlikely(result == new_result)) break;
-            result = new_result;
-            poly *= x;
-        }
-        return result;
-    }
-
-
-    // template<typename T>
-    // T ln_part2(T x) {
-    //     x -= 1;
-    //     T poly = x;
-    //     T result = 0;
-    //     unsigned i = 1;
-    //     while (1) {
-    //         TAYLOR_INCREMENT_LOOP_COUNTER;
-    //         T part = 1 / (poly * i);
-    //         T new_result = (++i & 1) ? (result + part) : (result - part);
-    //         if (__glibc_unlikely(result == new_result)) return result;
-    //         result = new_result;
-    //         poly *= x;
-    //     }
-    // }
-
-
+    // ln(x) = ln(m) + e * ln(2), x = m * 2^e, m in [1/sqrt(2), sqrt(2))
+    // ln(m) = 2 * atanh(t) = 2t + 2t^3/3 + 2t^5/5 + ..., t = (m - 1) / (m + 1), |t| <= 0.172 - the series converges fast
     template<typename T>
     T ln(T x) {
-        return ((x > 0.2) && x < (T)1.5f) ? ln_small<T>(x) : mul_by_pow2<T>(ln(sqrt<T>(x)), 1); //(ln<T>(x-1) - ln_part2<T>(x));
+        if (x <= 0) {
+            if (x < 0) return std::numeric_limits<T>::quiet_NaN();
+            return std::numeric_limits<T>::has_infinity ? -std::numeric_limits<T>::infinity() : std::numeric_limits<T>::lowest();
+        }
+        constexpr static const T sqrt2 = M_SQRT2;
+        constexpr static const T sqrt1_2 = M_SQRT1_2;
+        constexpr static const T ln2 = M_LN2;
+        constexpr static const unsigned k = max_pow2_exponent<T>();
+        int e = 0;
+        while (x >= sqrt2) {
+            TAYLOR_INCREMENT_LOOP_COUNTER;
+            x = div_by_pow2<T>(x, 1);
+            e++;
+        }
+        while (x < sqrt1_2) {
+            TAYLOR_INCREMENT_LOOP_COUNTER;
+            x = mul_by_pow2<T>(x, 1);
+            e--;
+        }
+        // u = 2t is calculated directly (one rounding instead of rounding t and doubling the error)
+        const T u = div_by_pow2_round<T>(mul_by_pow2<T>(x - 1, k) / (x + 1), k - 1);
+        const T t2 = div_by_pow2<T>(u * u, 2);
+        T poly = u;
+        T result = 0;
+        for (unsigned i=0;i<atanh_max_terms;i++) {
+            TAYLOR_INCREMENT_LOOP_COUNTER;
+            T new_result = result + poly / (2*i+1);
+            if (__glibc_unlikely(result == new_result)) break;
+            result = new_result;
+            poly *= t2;
+        }
+        return result + e * ln2;
     }
 
 
@@ -316,8 +367,8 @@ namespace taylor {
             if (last_bit) {
                 ans = ans * x;
             }
-            x = x * x;
             n = n >> 1;
+            if (n) x = x * x; // the last square would be unused (and could overflow)
         }
         return ans;
     }
@@ -326,7 +377,15 @@ namespace taylor {
     template<typename T>
     T exp(T x) {
         if (x == 0) return 1;
-        if (x < 0) return 1 / exp<T>(-x);
+        // e^x does not fit in T above ln(max()) - saturate instead of overflowing
+        static const T max_arg = ln<T>(std::numeric_limits<T>::max());
+        if (x >= max_arg) return std::numeric_limits<T>::has_infinity ? std::numeric_limits<T>::infinity() : std::numeric_limits<T>::max();
+        if (x <= -max_arg) return 0;
+        if (x < 0) {
+            // 1 / e^(-x) computed as (2^k / e^(-x)) / 2^k - keeps fraction bits in types with a narrow TC
+            constexpr static const unsigned k = max_pow2_exponent<T>();
+            return div_by_pow2_round<T>(mul_by_pow2<T>(T(1), k) / exp<T>(-x), k);
+        }
         if (x <= 1) return exp_small_pos<T>(x);
         unsigned long long int n = std::floor(x);
         T rest = x - n;

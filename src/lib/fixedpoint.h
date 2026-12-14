@@ -48,6 +48,13 @@
     #define FIXED_POINT_HAS_BIT_CAST 0
 #endif
 
+// In C++11 constexpr functions cannot return void nor contain more than one statement.
+#if __cplusplus >= 201402L
+    #define FIXED_POINT_CONSTEXPR14 constexpr
+#else
+    #define FIXED_POINT_CONSTEXPR14
+#endif
+
 // Multiplication rounds to the nearest value by default.
 // Define FIXED_POINT_MULTIPLICATION_TRUNCATE to get the old (faster, less accurate) truncation.
 
@@ -535,8 +542,7 @@ class fixedpoint {
 
         FIXED_POINT_FLOAT_TEMPLATE
         constexpr operator FP() const noexcept {
-            constexpr const FP k = ((FP)1) / ((FP)((T)1 << frac_bits));
-            return (FP)buf * k;
+            return (FP)buf * (((FP)1) / ((FP)((T)1 << frac_bits)));
         }
 
         FIXED_POINT_INTEGER_TEMPLATE FORCE_INLINE
@@ -601,60 +607,59 @@ class fixedpoint {
             }
             T intPart = tmpBuf >> frac_bits;
             T fracPart = tmpBuf - (intPart << frac_bits);
-            char* swapStart = wbuf - 1;
+            // digits are written in reverse order, then swapped
+            // (the pointer must not point before the buffer - it is UB)
+            char* swapStart = wbuf;
             do {
                 *(wbuf++) = num2chr(intPart % base);
                 intPart /= base;
             } while (intPart > 0);
             char* swapEnd = wbuf;
-            while (++swapStart < --swapEnd) {
-                *swapStart ^= *swapEnd;
-                *swapEnd ^= *swapStart;
-                *swapStart ^= *swapEnd;
+            while (swapStart < --swapEnd) {
+                const char tmp = *swapStart;
+                *(swapStart++) = *swapEnd;
+                *swapEnd = tmp;
             }
             if (fracPart) {
                 *(wbuf++) = '.';
-                while (fracPart && max_frac_digits--) {
-                    fracPart *= 10;
-                    T digit = fracPart >> frac_bits;
-                    fracPart -= digit << frac_bits;
-                    *(wbuf++) = num2chr(digit);
-                }
+                // frac_bits digits are enough for any base (the exact value for even bases)
+                std::uint64_t frac = (std::uint64_t)fracPart;
+                unsigned digits_left = (max_frac_digits < frac_bits) ? max_frac_digits : frac_bits;
+                while (frac && digits_left--)
+                    *(wbuf++) = num2chr(next_fraction_digit(frac, base));
             }
             *wbuf = 0;
             return wbuf - buffer;
         }
 
+        // Parses [+-]digits[.digits] in the given base (2 - 36).
+        // All fraction digits are used and the fraction is rounded to the nearest value,
+        // so fromCharBuf(toCharBuf(x, base), base) == x.
+        // If size is given: on input it limits the number of characters to read,
+        // on output it contains the number of characters that were read.
         static fixedpoint fromCharBuf(const char* buffer, unsigned char base=10, unsigned* size=NULL) {
             fixedpoint result = 0;
-            BUF_TYPE divider = 1;
-            BUF_TYPE counter = 0;
-            const BUF_TYPE frac_max = (std::numeric_limits<BUF_TYPE>::max() / base) >> (sizeof(BUF_TYPE)*8 - std::is_signed<BUF_TYPE>::value - frac_bits);
-            bool frac_mode = false;
             unsigned position = 0;
-            unsigned max_size = size ? *size : (unsigned)(-1);
-            bool minus = buffer[position] == '-';
-            if (buffer[position] == '-' || buffer[position] == '+') position++;
-            position--;
-            while (++position < max_size && buffer[position] && divider < frac_max) {
-                if (buffer[position] == '.') {
-                    if (frac_mode) break;
-                    frac_mode = true;
-                    continue;
-                }
-                unsigned num = chr2num(buffer[position]);
+            const unsigned max_size = size ? *size : (unsigned)(-1);
+            const bool minus = max_size > 0 && buffer[0] == '-';
+            if (max_size > 0 && (buffer[0] == '-' || buffer[0] == '+')) position++;
+            // negative numbers are accumulated as negative, so lowest() can be parsed too
+            for (; position < max_size && buffer[position]; position++) {
+                const unsigned num = chr2num(buffer[position]);
                 if (num >= base) break;
-                if (frac_mode) {
-                    divider *= base;
-                    counter = counter * base + num;
-                } else {
-                    result *= base;
-                    result += num;
-                }
+                result *= base;
+                if (minus) result -= num;
+                else result += num;
             }
-            result += fraction(counter, divider);
+            if (position < max_size && buffer[position] == '.') {
+                const unsigned frac_start = ++position;
+                while (position < max_size && buffer[position] && chr2num(buffer[position]) < base) position++;
+                const fixedpoint frac = buf_cast(fraction_from_digits(buffer + frac_start, position - frac_start, base));
+                if (minus) result -= frac;
+                else result += frac;
+            }
             if (size) *size = position;
-            return minus ? -result : result;
+            return result;
         }
 
         // each bit (the lowest base) + sign + point + zero-char + padding
@@ -730,6 +735,46 @@ class fixedpoint {
 
         constexpr fixedpoint(const T new_buf, bool) noexcept : buf(new_buf) {}
 
+        // Multiplies the fraction (frac_bits fraction bits) by base,
+        // returns the integer part (next digit) and keeps the fraction part in frac.
+        template<bool fits = (frac_bits + 6 <= 64)>
+        static typename std::enable_if<fits, unsigned>::type next_fraction_digit(std::uint64_t& frac, unsigned base) noexcept {
+            const std::uint64_t v = frac * base;
+            frac = v & (((std::uint64_t)1 << frac_bits) - 1);
+            return (unsigned)(v >> frac_bits);
+        }
+
+        // The same for frac_bits > 58 - the product is split, so it does not overflow
+        template<bool fits = (frac_bits + 6 <= 64)>
+        static typename std::enable_if<!fits, unsigned>::type next_fraction_digit(std::uint64_t& frac, unsigned base) noexcept {
+            const std::uint64_t mask = ((std::uint64_t)1 << frac_bits) - 1;
+            const std::uint64_t hi = (frac >> 8) * base;
+            const std::uint64_t lo = ((hi & (mask >> 8)) << 8) + (frac & 0xFF) * base;
+            frac = lo & mask;
+            return (unsigned)((hi >> (frac_bits - 8)) + (lo >> frac_bits));
+        }
+
+        // Value of fraction digits (0.d0 d1 d2 ... in the given base) as a buffer with frac_bits fraction bits.
+        // Horner's scheme from the last digit: f = (d0 + (d1 + (d2 + ...) / base) / base) / base,
+        // calculated with W = frac_bits + guard bits and rounded at the end.
+        // (d * 2^W + acc) / base = d * Q + (d * R + acc) / base, where 2^W = Q * base + R,
+        // so nothing overflows for W < bits of work_t.
+        static T fraction_from_digits(const char* digits, unsigned count, unsigned char base) noexcept {
+            // 32 bits are enough when they leave at least 8 guard bits
+            using work_t = typename std::conditional<(frac_bits + 8 < 32), std::uint32_t, std::uint64_t>::type;
+            constexpr unsigned work_max = sizeof(work_t) * 8 - 1;
+            constexpr unsigned work_frac = (frac_bits + 16 < work_max) ? (frac_bits + 16) : work_max;
+            constexpr unsigned drop = work_frac - frac_bits;
+            const work_t q = ((work_t)1 << work_frac) / base;
+            const work_t r = ((work_t)1 << work_frac) % base;
+            work_t acc = 0;
+            for (unsigned i = count; i-- > 0;) {
+                const work_t d = chr2num(digits[i]);
+                acc = d * q + (d * r + acc) / base;
+            }
+            return (T)((acc + (((work_t)1 << drop) >> 1)) >> drop);
+        }
+
         FORCE_INLINE
         static constexpr unsigned char num2chr(unsigned char num) noexcept {
             return (num <= 9) ? ('0' + num) : (('a' - 10) + num);
@@ -785,7 +830,7 @@ FIXED_POINT_OPERATOR_MAKER(>, gtr)
 #undef FIXED_POINT_OPERATOR_PREFIX
 #define FIXED_POINT_OPERATOR_PREFIX \
     template<typename A, typename B, typename std::enable_if<fixedpoint_helpers::is_fixedpoint<A>::value, void*>::type = nullptr> \
-    FORCE_INLINE constexpr void
+    FORCE_INLINE FIXED_POINT_CONSTEXPR14 void
 
 FIXED_POINT_OPERATOR_PREFIX operator+=(A& a, const B b) noexcept {
     a = fixedpoint_helpers::fixed_operations<A, B, typename fixedpoint_helpers::result_type_base<A, B>::type>::add(a, b);

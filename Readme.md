@@ -112,6 +112,12 @@ There are predefinied types:
  returns `max()` or `lowest()` depending on the sign of the dividend - for all types.
  Modulo by zero returns the dividend.
 
+#### Text conversions
+
+ `toCharBuf` / `fromCharBuf` (and `toString`, `fromString`, stream operators) support bases 2 - 36 for both
+ the integer and the fraction part. `fromCharBuf` uses all fraction digits and rounds to the nearest value,
+ so `fromCharBuf(toCharBuf(x, base), base) == x`.
+
 ### Taylormath
 
 Each template takes a type which is used for calculations. 
@@ -125,6 +131,12 @@ std::cout << taylor::sqrt<fixed32_f>(x) << "\n";
 ~~~~
 
 Taylormath calculates until increasing accuracy is not possible, so the more accurate type, the more time is needed to calculate a function result.
+
+* `sqrt` and `ln` of a negative number return `quiet_NaN()` (0 for fixed point types), `ln(0)` returns `-infinity()` (or `lowest()`).
+* `exp` saturates: arguments above `ln(max())` return `max()` (infinity for floating point types), very small arguments return 0.
+* `ln` reduces the argument to [1/sqrt(2), sqrt(2)) by powers of 2 and uses the atanh series.
+
+More details for developers and AI agents: `AGENTS.md` (development) and `src/lib/AGENTS.md` (usage).
 
 ### Polyapprox
 
@@ -149,40 +161,43 @@ The only parameter is a type which will be used for calculating parameters for t
 Read `ArduinoFixedPointTest/tests.h` to see details.
 
 <table><thead><tr><th>type</th><th>library</th><th>addition</th><th>subtraction</th><th>multiplication</th><th>division</th><th>sin</th><th>sqrt</th><th>asin</th><th>log</th><th>exp</th></tr></thead><tbody>
-<tr><th>fixed32_s</th><th>taylormath</th><td>6982</td><td>6917</td><td>13215</td><td>26430</td><td>198355</td><td>142603</td><td>567958</td><td>521494</td><td>304757</td>
+<tr><th>fixed32_s</th><th>taylormath</th><td>6985</td><td>6917</td><td>13221</td><td>26430</td><td>198113</td><td>142178</td><td>527222</td><td>164539</td><td>745116</td>
 
 </tr>
-<tr><th>fixed32_a</th><th>taylormath</th><td>6957</td><td>6923</td><td>15727</td><td>107881</td><td>295897</td><td>478750</td><td>805024</td><td>1166846</td><td>396270</td>
+<tr><th>fixed32_a</th><th>taylormath</th><td>6961</td><td>6924</td><td>15728</td><td>107881</td><td>299346</td><td>501898</td><td>780760</td><td>264145</td><td>839767</td>
 
 </tr>
-<tr><th>fixed64</th><th>taylormath</th><td>13260</td><td>13212</td><td>27053</td><td>116438</td><td>903317</td><td>774309</td><td>2133436</td><td>3323993</td><td>1545616</td>
+<tr><th>fixed64</th><th>taylormath</th><td>13245</td><td>13215</td><td>27054</td><td>116444</td><td>901994</td><td>657673</td><td>1525169</td><td>824855</td><td>2034377</td>
 
 </tr>
-<tr><th>fixed32_s</th><th>polyapprox</th><td>6959</td><td>6923</td><td>13213</td><td>26429</td><td>71387</td><td>70925</td><td>72312</td><td>70916</td><td>71179</td>
+<tr><th>fixed32_s</th><th>polyapprox</th><td>6974</td><td>6924</td><td>13214</td><td>26436</td><td>71155</td><td>70577</td><td>72306</td><td>70568</td><td>70845</td>
 
 </tr>
-<tr><th>fixed32_a</th><th>polyapprox</th><td>6942</td><td>6923</td><td>15734</td><td>107880</td><td>77997</td><td>76420</td><td>77969</td><td>76350</td><td>77805</td>
+<tr><th>fixed32_a</th><th>polyapprox</th><td>6961</td><td>6923</td><td>15734</td><td>107881</td><td>78632</td><td>77046</td><td>78602</td><td>76982</td><td>78431</td>
 
 </tr>
-<tr><th>fixed64</th><th>polyapprox</th><td>13242</td><td>13212</td><td>27054</td><td>116438</td><td>126479</td><td>126508</td><td>127441</td><td>126302</td><td>127744</td>
+<tr><th>fixed64</th><th>polyapprox</th><td>13250</td><td>13213</td><td>27054</td><td>116445</td><td>127735</td><td>127773</td><td>128697</td><td>127561</td><td>129001</td>
 
 </tr>
-<tr><th>float</th><th>cmath</th><td>101503</td><td>105844</td><td>87403</td><td>134302</td><td>2047240</td><td>700330</td><td>2695723</td><td>2192977</td><td>2033898</td>
+<tr><th>float</th><th>cmath</th><td>101456</td><td>105847</td><td>87409</td><td>134305</td><td>2049091</td><td>683045</td><td>2685889</td><td>2191146</td><td>2035180</td>
 
 </tr>
-<tr><th>double</th><th>cmath</th><td>118831</td><td>121307</td><td>150955</td><td>256260</td><td>3060057</td><td>1248227</td><td>4248766</td><td>3361418</td><td>3023360</td>
+<tr><th>double</th><th>cmath</th><td>118838</td><td>121309</td><td>150957</td><td>256264</td><td>3055518</td><td>1245488</td><td>4238246</td><td>3364241</td><td>3024288</td>
 
 </tr>
-<tr><th>float</th><th>taylormath</th><td>101475</td><td>105844</td><td>87404</td><td>134310</td><td>2711703</td><td>3679709</td><td>7185581</td><td>12042062</td><td>4210031</td>
+<tr><th>float</th><th>taylormath</th><td>101489</td><td>105845</td><td>87404</td><td>134306</td><td>2709955</td><td>1892142</td><td>4502882</td><td>2648648</td><td>4706054</td>
 
 </tr>
-<tr><th>double</th><th>taylormath</th><td>118855</td><td>121313</td><td>150955</td><td>256262</td><td>5857314</td><td>16481595</td><td>35061913</td><td>48743454</td><td>10263438</td>
+<tr><th>double</th><th>taylormath</th><td>118833</td><td>121308</td><td>150958</td><td>256262</td><td>5851041</td><td>3598626</td><td>12577932</td><td>6380016</td><td>10751869</td>
 
 </tr>
-<tr><th>float</th><th>polyapprox</th><td>101477</td><td>105842</td><td>87399</td><td>134308</td><td>1016911</td><td>972767</td><td>1012667</td><td>995308</td><td>1010235</td>
+<tr><th>float</th><th>polyapprox</th><td>101494</td><td>105845</td><td>87403</td><td>134303</td><td>1019439</td><td>975293</td><td>1015191</td><td>997838</td><td>1012759</td>
 
 </tr>
-<tr><th>double</th><th>polyapprox</th><td>118815</td><td>121306</td><td>150955</td><td>256260</td><td>1442193</td><td>1389458</td><td>1441949</td><td>1416637</td><td>1432375</td>
+<tr><th>double</th><th>polyapprox</th><td>118827</td><td>121308</td><td>150955</td><td>256271</td><td>1437892</td><td>1385150</td><td>1437647</td><td>1412336</td><td>1428072</td>
+
+</tr>
+</tbody></table>
 
 </tr>
 </tbody></table>

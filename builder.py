@@ -139,12 +139,16 @@ buildInfo.setdefault("sources", dict())
 
 newBuildInfo = dict()
 
-allFiles = listAllFiles(SOURCRE_DIRECTORY)
+header_filter = lambda fn: fn.lower().endswith(".h") or fn.lower().endswith(".hpp")
+source_filter = lambda fn: fn.lower().endswith(".c") or fn.lower().endswith(".cpp")
+supported_file_filter = lambda fn: header_filter(fn) or source_filter(fn)
+
+allFiles = list(filter(supported_file_filter, listAllFiles(SOURCRE_DIRECTORY)))
 include_paths = [fn[:-len(INCLUDE_DIR_FILE)-1] for fn in allFiles if fn.endswith('/'+INCLUDE_DIR_FILE)]
 include_paths.append(SOURCRE_DIRECTORY)
 deps = readReveresDependencies(allFiles, include_paths)
-headers = [fn for fn in allFiles if fn.lower().endswith(".h") or fn.lower().endswith(".hpp")]
-sources = [fn for fn in allFiles if fn.lower().endswith(".c") or fn.lower().endswith(".cpp")]
+headers = list(filter(header_filter, allFiles))
+sources = list(filter(source_filter, allFiles))
 executables = [fn for fn in sources if isExecutable(fn)]
 
 newBuildInfo["headers"] = {fileName: crc32(fileName) for fileName in headers}
