@@ -1,10 +1,6 @@
-#include <cstdio>
 #include <cstdlib>
-#include <iostream>
-#include <cstdint>
 
 #include "lib/fixedpoint.h"
-#include "lib/taylormath.h"
 
 int main() {
 

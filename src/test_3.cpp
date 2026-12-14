@@ -1,7 +1,6 @@
 #include <cstring>
 #include "lib/fixedpoint.h"
 
-#include <iostream>
 
 int main() {
 
