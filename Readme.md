@@ -18,6 +18,7 @@ The library works with C++:
 * std-c++23
 * std-c++20
 * std-c++17
+* std-c++14
 * std-c++11 if you are not going to use constexpr functionalities (they work but not everywhere)
 
 ### Fixedpoint
@@ -93,9 +94,23 @@ There are predefinied types:
 
 #### Conversions from IEEE754
 
+ Since C++20 (when `std::bit_cast` is available) numbers are converted by reading their IEEE754 bits
+ (no floating point operations - faster on targets without FPU). Older standards always multiply.
  Results of conversion from IEEE754 might be incorrect due to reading the numbers binary. 
  Always check results on the new target.
  In case of any errors use FIXED_POINT_IEEE754_ALWAYS_MULTIPLICATE macro.
+
+#### Multiplication rounding
+
+ Bits dropped during multiplication are rounded to the nearest value (it halves the error compared to truncation).
+ It costs a few additional shifts and additions.
+ To get the old behaviour (truncation) define FIXED_POINT_MULTIPLICATION_TRUNCATE macro before including the library.
+
+#### Division and modulo by zero
+
+ Division by zero (also by a divisor which becomes zero after dropping its lower bits in `_s` types) 
+ returns `max()` or `lowest()` depending on the sign of the dividend - for all types.
+ Modulo by zero returns the dividend.
 
 ### Taylormath
 
@@ -134,40 +149,40 @@ The only parameter is a type which will be used for calculating parameters for t
 Read `ArduinoFixedPointTest/tests.h` to see details.
 
 <table><thead><tr><th>type</th><th>library</th><th>addition</th><th>subtraction</th><th>multiplication</th><th>division</th><th>sin</th><th>sqrt</th><th>asin</th><th>log</th><th>exp</th></tr></thead><tbody>
-<tr><th>fixed32_s</th><th>taylormath</th><td>6981</td><td>6917</td><td>10698</td><td>26436</td><td>169572</td><td>143301</td><td>522276</td><td>453157</td><td>267850</td>
+<tr><th>fixed32_s</th><th>taylormath</th><td>6982</td><td>6917</td><td>13215</td><td>26430</td><td>198355</td><td>142603</td><td>567958</td><td>521494</td><td>304757</td>
 
 </tr>
-<tr><th>fixed32_a</th><th>taylormath</th><td>6956</td><td>6923</td><td>13846</td><td>105995</td><td>284164</td><td>470334</td><td>788120</td><td>1136635</td><td>357140</td>
+<tr><th>fixed32_a</th><th>taylormath</th><td>6957</td><td>6923</td><td>15727</td><td>107881</td><td>295897</td><td>478750</td><td>805024</td><td>1166846</td><td>396270</td>
 
 </tr>
-<tr><th>fixed64</th><th>taylormath</th><td>13240</td><td>13212</td><td>20769</td><td>114558</td><td>841901</td><td>772750</td><td>1977503</td><td>2864429</td><td>1441286</td>
+<tr><th>fixed64</th><th>taylormath</th><td>13260</td><td>13212</td><td>27053</td><td>116438</td><td>903317</td><td>774309</td><td>2133436</td><td>3323993</td><td>1545616</td>
 
 </tr>
-<tr><th>fixed32_s</th><th>polyapprox</th><td>6963</td><td>6924</td><td>10696</td><td>26434</td><td>53140</td><td>52686</td><td>54072</td><td>52684</td><td>52913</td>
+<tr><th>fixed32_s</th><th>polyapprox</th><td>6959</td><td>6923</td><td>13213</td><td>26429</td><td>71387</td><td>70925</td><td>72312</td><td>70916</td><td>71179</td>
 
 </tr>
-<tr><th>fixed32_a</th><th>polyapprox</th><td>6957</td><td>6923</td><td>13845</td><td>105997</td><td>71078</td><td>69839</td><td>71054</td><td>69783</td><td>71193</td>
+<tr><th>fixed32_a</th><th>polyapprox</th><td>6942</td><td>6923</td><td>15734</td><td>107880</td><td>77997</td><td>76420</td><td>77969</td><td>76350</td><td>77805</td>
 
 </tr>
-<tr><th>fixed64</th><th>polyapprox</th><td>13250</td><td>13212</td><td>20766</td><td>114554</td><td>108361</td><td>108048</td><td>109319</td><td>107843</td><td>109227</td>
+<tr><th>fixed64</th><th>polyapprox</th><td>13242</td><td>13212</td><td>27054</td><td>116438</td><td>126479</td><td>126508</td><td>127441</td><td>126302</td><td>127744</td>
 
 </tr>
-<tr><th>float</th><th>cmath</th><td>101470</td><td>105847</td><td>87411</td><td>134307</td><td>2048567</td><td>682605</td><td>2684685</td><td>2190272</td><td>2035009</td>
+<tr><th>float</th><th>cmath</th><td>101503</td><td>105844</td><td>87403</td><td>134302</td><td>2047240</td><td>700330</td><td>2695723</td><td>2192977</td><td>2033898</td>
 
 </tr>
-<tr><th>double</th><th>cmath</th><td>118840</td><td>121316</td><td>150957</td><td>256267</td><td>3058473</td><td>1248267</td><td>4236754</td><td>3361766</td><td>3026707</td>
+<tr><th>double</th><th>cmath</th><td>118831</td><td>121307</td><td>150955</td><td>256260</td><td>3060057</td><td>1248227</td><td>4248766</td><td>3361418</td><td>3023360</td>
 
 </tr>
-<tr><th>float</th><th>taylormath</th><td>101484</td><td>105847</td><td>87406</td><td>134307</td><td>2712767</td><td>3679105</td><td>7189580</td><td>12053340</td><td>4208784</td>
+<tr><th>float</th><th>taylormath</th><td>101475</td><td>105844</td><td>87404</td><td>134310</td><td>2711703</td><td>3679709</td><td>7185581</td><td>12042062</td><td>4210031</td>
 
 </tr>
-<tr><th>double</th><th>taylormath</th><td>118830</td><td>121316</td><td>150958</td><td>256267</td><td>5858965</td><td>16485806</td><td>35059986</td><td>48714662</td><td>10290869</td>
+<tr><th>double</th><th>taylormath</th><td>118855</td><td>121313</td><td>150955</td><td>256262</td><td>5857314</td><td>16481595</td><td>35061913</td><td>48743454</td><td>10263438</td>
 
 </tr>
-<tr><th>float</th><th>polyapprox</th><td>101478</td><td>105845</td><td>87402</td><td>134302</td><td>1018165</td><td>974025</td><td>1013923</td><td>996567</td><td>1011484</td>
+<tr><th>float</th><th>polyapprox</th><td>101477</td><td>105842</td><td>87399</td><td>134308</td><td>1016911</td><td>972767</td><td>1012667</td><td>995308</td><td>1010235</td>
 
 </tr>
-<tr><th>double</th><th>polyapprox</th><td>118836</td><td>121307</td><td>150954</td><td>256262</td><td>1440301</td><td>1387569</td><td>1440060</td><td>1414756</td><td>1430488</td>
+<tr><th>double</th><th>polyapprox</th><td>118815</td><td>121306</td><td>150955</td><td>256260</td><td>1442193</td><td>1389458</td><td>1441949</td><td>1416637</td><td>1432375</td>
 
 </tr>
 </tbody></table>

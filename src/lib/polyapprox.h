@@ -27,6 +27,7 @@
 #ifndef POLY_APPROX
 #define POLY_APPROX
 
+#include <cstddef>
 #include <functional>
 #include <type_traits>
 #include <vector>
@@ -35,7 +36,7 @@
 
 namespace std {
     template<typename T>
-    auto floor(T x);
+    std::size_t floor(T x);
 }
 
 

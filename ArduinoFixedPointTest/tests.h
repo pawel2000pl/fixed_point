@@ -1,8 +1,8 @@
 #pragma once
 
-#include<Arduino.h>
-#include<cmath>
-#include<functional>
+#include <Arduino.h>
+#include <cmath>
+#include <functional>
 
 #include "lib/fixedpoint.h"
 #include "lib/taylormath.h"
